@@ -80,6 +80,8 @@ function AdminPractices({ user }: { user: SessionUser }) {
   const [startsAt, setStartsAt] = useState('')
   const [endsAt, setEndsAt] = useState('')
   const [notice, setNotice] = useState('')
+  const [enrollmentToAdd, setEnrollmentToAdd] = useState('')
+  const [addingStudent, setAddingStudent] = useState(false)
 
   const load = useCallback(async () => {
     const supabase = getSupabaseBrowserClient()
@@ -136,10 +138,54 @@ function AdminPractices({ user }: { user: SessionUser }) {
   const sessionAttendances = attendances.filter(
     (attendance) => attendance.practice_session_id === selectedSessionId,
   )
+  const availableEnrollments = enrollments.filter(
+    (enrollment) =>
+      enrollment.course_version_id === selected?.course_version_id &&
+      !sessionAttendances.some(
+        (attendance) => attendance.enrollment_id === enrollment.id,
+      ),
+  )
+
+  useEffect(() => {
+    setEnrollmentToAdd('')
+  }, [selectedSessionId])
+
+  async function addSelectedStudent() {
+    if (
+      !selected || addingStudent ||
+      !availableEnrollments.some((enrollment) => enrollment.id === enrollmentToAdd)
+    ) return
+    const supabase = getSupabaseBrowserClient()
+    if (!supabase) return
+    setAddingStudent(true)
+    try {
+      const { error } = await supabase.from('practice_attendance').insert({
+        practice_session_id: selected.id,
+        enrollment_id: enrollmentToAdd,
+        result: 'scheduled',
+      })
+      setNotice(error ? 'No se ha podido añadir el alumno.' : 'Alumno añadido a la práctica.')
+      if (!error) {
+        setEnrollmentToAdd('')
+        await load()
+      }
+    } catch {
+      setNotice('No se ha podido añadir el alumno.')
+    } finally {
+      setAddingStudent(false)
+    }
+  }
 
   async function createSession(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (new Date(endsAt) <= new Date(startsAt)) {
+    const form = new FormData(event.currentTarget)
+    const startDate = new Date(String(form.get('starts_at') || startsAt))
+    const endDate = new Date(String(form.get('ends_at') || endsAt))
+    if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime())) {
+      setNotice('Introduce una fecha y hora válidas de inicio y fin.')
+      return
+    }
+    if (endDate <= startDate) {
       setNotice('La hora de fin debe ser posterior a la de inicio.')
       return
     }
@@ -151,8 +197,8 @@ function AdminPractices({ user }: { user: SessionUser }) {
           title: title.trim(),
           venue_name: venue.trim(),
           venue_address: address.trim(),
-          starts_at: new Date(startsAt).toISOString(),
-          ends_at: new Date(endsAt).toISOString(),
+          starts_at: startDate.toISOString(),
+          ends_at: endDate.toISOString(),
           tutor_user_id: user.id,
           status: 'scheduled',
           created_by: user.id,
@@ -332,6 +378,7 @@ function AdminPractices({ user }: { user: SessionUser }) {
                   <label htmlFor="practice-start">Inicio</label>
                   <input
                     id="practice-start"
+                    name="starts_at"
                     required
                     type="datetime-local"
                     value={startsAt}
@@ -342,6 +389,7 @@ function AdminPractices({ user }: { user: SessionUser }) {
                   <label htmlFor="practice-end">Fin</label>
                   <input
                     id="practice-end"
+                    name="ends_at"
                     required
                     type="datetime-local"
                     value={endsAt}
@@ -376,6 +424,34 @@ function AdminPractices({ user }: { user: SessionUser }) {
                 {new Date(selected.starts_at).toLocaleString('es-ES')} ·{' '}
                 {selected.venue_name}
               </p>
+              <div className="field">
+                <label htmlFor="practice-student">Añadir un alumno a esta sesión</label>
+                <select
+                  id="practice-student"
+                  value={enrollmentToAdd}
+                  onChange={(event) => setEnrollmentToAdd(event.target.value)}
+                  disabled={addingStudent}
+                >
+                  <option value="">Selecciona un alumno</option>
+                  {availableEnrollments.map((enrollment) => {
+                    const profile = profiles.find((item) => item.id === enrollment.user_id)
+                    return (
+                      <option key={enrollment.id} value={enrollment.id}>
+                        {[profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || 'Alumno'}
+                        {profile?.email ? ` · ${profile.email}` : ''}
+                      </option>
+                    )
+                  })}
+                </select>
+                <button
+                  className="button button--outline"
+                  type="button"
+                  disabled={!enrollmentToAdd || addingStudent}
+                  onClick={addSelectedStudent}
+                >
+                  <UserPlus size={17} /> {addingStudent ? 'Añadiendo…' : 'Añadir alumno seleccionado'}
+                </button>
+              </div>
               {sessionAttendances.length ? (
                 <div className="practice-roster">
                   {sessionAttendances.map((attendance) => {
